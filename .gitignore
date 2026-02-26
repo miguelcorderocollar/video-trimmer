@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+
+# Xcode user-specific data
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+*.xcscmblueprint
+
+# Xcode and Swift build artifacts
+DerivedData/
+.build/
+
+# App packaging/debug artifacts
+*.dSYM
+*.dSYM.zip
+*.ipa
+*.log
+
+# Local environment files
+.env
+.env.*
+!.env.example
