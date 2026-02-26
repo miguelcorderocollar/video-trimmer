@@ -7,10 +7,58 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct FocusSearchAction: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ImportVideosAction: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct SetDefaultFolderAction: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ReloadLibraryAction: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct ExportAction: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    var focusSearch: (() -> Void)? {
+        get { self[FocusSearchAction.self] }
+        set { self[FocusSearchAction.self] = newValue }
+    }
+
+    var importVideos: (() -> Void)? {
+        get { self[ImportVideosAction.self] }
+        set { self[ImportVideosAction.self] = newValue }
+    }
+
+    var setDefaultFolder: (() -> Void)? {
+        get { self[SetDefaultFolderAction.self] }
+        set { self[SetDefaultFolderAction.self] = newValue }
+    }
+
+    var reloadLibrary: (() -> Void)? {
+        get { self[ReloadLibraryAction.self] }
+        set { self[ReloadLibraryAction.self] = newValue }
+    }
+
+    var exportTrim: (() -> Void)? {
+        get { self[ExportAction.self] }
+        set { self[ExportAction.self] = newValue }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var viewModel = AppViewModel()
     @State private var isShowingFolderImporter = false
     @State private var isDropTargeted = false
+    @State private var searchFocusTrigger = UUID()
 
     var body: some View {
         NavigationSplitView {
@@ -22,12 +70,16 @@ struct ContentView: View {
                     selection: $viewModel.selectedVideoID,
                     defaultFolderPath: viewModel.defaultFolderPathText,
                     isLoading: viewModel.isLoadingLibrary,
+                    searchFocusTrigger: searchFocusTrigger,
                     onSetDefaultFolder: { isShowingFolderImporter = true },
                     onSearchVideoWithFinder: openVideoPicker,
-                    onReloadDefaultFolder: { Task { await viewModel.refreshDefaultFolderVideos() } }
+                    onReloadDefaultFolder: { Task { await viewModel.refreshDefaultFolderVideos() } },
+                    onShowVideoInFinder: { viewModel.revealVideoInFinder($0) },
+                    onDeleteVideo: { viewModel.deleteVideo($0) }
                 )
             }
             .padding(16)
+            .navigationSplitViewColumnWidth(min: 300, ideal: 440, max: 600)
         } detail: {
             TrimView(
                 video: viewModel.selectedVideo,
@@ -40,12 +92,24 @@ struct ContentView: View {
                 ffmpegAvailable: viewModel.ffmpegAvailable,
                 infoMessage: viewModel.infoMessage,
                 errorMessage: viewModel.errorMessage,
-                onExport: { Task { await viewModel.exportSelectedVideo() } }
+                lastExportedURL: viewModel.lastExportedURL,
+                onExport: { Task { await viewModel.exportSelectedVideo() } },
+                onRevealInFinder: { viewModel.revealExportInFinder() },
+                onOpenExport: { viewModel.openExportedFile() }
             )
             .padding(16)
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 1100, minHeight: 700)
+        .focusedSceneValue(\.focusSearch) { [self] in searchFocusTrigger = UUID() }
+        .focusedSceneValue(\.importVideos) { [self] in openVideoPicker() }
+        .focusedSceneValue(\.setDefaultFolder) { [self] in isShowingFolderImporter = true }
+        .focusedSceneValue(\.reloadLibrary) { [self] in
+            Task { await viewModel.refreshDefaultFolderVideos() }
+        }
+        .focusedSceneValue(\.exportTrim) { [self] in
+            Task { await viewModel.exportSelectedVideo() }
+        }
         .fileImporter(
             isPresented: $isShowingFolderImporter,
             allowedContentTypes: [.folder]
@@ -99,19 +163,53 @@ struct ContentView: View {
                 )
             )
 
-            HStack {
-                Text("Suffix")
-                TextField(
-                    "_trimmed",
-                    text: Binding(
-                        get: { viewModel.settings.outputSuffix },
-                        set: { viewModel.updateOutputSuffix($0) }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Output Name")
+                        .frame(width: 90, alignment: .leading)
+                    TextField(
+                        "output filename",
+                        text: Binding(
+                            get: { viewModel.outputFileName },
+                            set: { viewModel.updateOutputFileName($0) }
+                        )
                     )
-                )
-                .disabled(viewModel.settings.overrideOriginal)
+                    .textFieldStyle(.roundedBorder)
+                    Text(".\(viewModel.resolvedOutputExtension)")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
+
+                HStack {
+                    Text("Format")
+                        .frame(width: 90, alignment: .leading)
+                    Picker("", selection: Binding(
+                        get: { viewModel.settings.outputFormat },
+                        set: { viewModel.updateOutputFormat($0) }
+                    )) {
+                        ForEach(OutputFormat.allCases) { format in
+                            Text(format.rawValue).tag(format)
+                        }
+                    }
+                    .labelsHidden()
+                }
+
+                HStack {
+                    Text("Quality")
+                        .frame(width: 90, alignment: .leading)
+                    Picker("", selection: Binding(
+                        get: { viewModel.settings.outputQuality },
+                        set: { viewModel.updateOutputQuality($0) }
+                    )) {
+                        ForEach(OutputQuality.allCases) { quality in
+                            Text(quality.rawValue).tag(quality)
+                        }
+                    }
+                    .labelsHidden()
+                }
             }
             .opacity(viewModel.settings.overrideOriginal ? 0.5 : 1)
-            .help("Used when override original is off.")
+            .disabled(viewModel.settings.overrideOriginal)
         }
     }
 

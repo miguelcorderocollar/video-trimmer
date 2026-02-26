@@ -48,7 +48,13 @@ final class FFmpegService {
         }
     }
 
-    func trim(inputURL: URL, start: Double, end: Double, outputURL: URL) async throws {
+    func trim(
+        inputURL: URL,
+        start: Double,
+        end: Double,
+        outputURL: URL,
+        quality: OutputQuality = .original
+    ) async throws {
         guard start >= 0, end > start else {
             throw FFmpegServiceError.invalidTrimRange
         }
@@ -56,21 +62,69 @@ final class FFmpegService {
             throw FFmpegServiceError.notInstalled
         }
 
-        let arguments = [
+        var arguments = [
             "-hide_banner",
             "-loglevel", "error",
             "-ss", timestamp(start),
             "-to", timestamp(end),
             "-i", inputURL.path,
-            "-c", "copy",
-            "-y",
-            outputURL.path
         ]
+
+        arguments.append(contentsOf: codecArguments(
+            for: quality,
+            inputExtension: inputURL.pathExtension,
+            outputExtension: outputURL.pathExtension
+        ))
+        arguments.append(contentsOf: ["-y", outputURL.path])
 
         let result = try await runProcess(executablePath: executablePath, arguments: arguments)
         guard result.status == 0 else {
             let message = result.stderr.isEmpty ? "FFmpeg failed with exit code \(result.status)." : result.stderr
             throw FFmpegServiceError.processFailed(message)
+        }
+    }
+
+    private func codecArguments(
+        for quality: OutputQuality,
+        inputExtension: String,
+        outputExtension: String
+    ) -> [String] {
+        let normalizedInputExtension = inputExtension.lowercased()
+        let normalizedOutputExtension = outputExtension.lowercased()
+        let didChangeContainer = normalizedInputExtension != normalizedOutputExtension
+
+        // "Original" means stream copy only when the container is unchanged.
+        let effectiveQuality: OutputQuality = quality == .original && didChangeContainer ? .high : quality
+
+        if normalizedOutputExtension == "webm" {
+            return webmCodecArguments(for: effectiveQuality)
+        }
+        return h264CodecArguments(for: effectiveQuality)
+    }
+
+    private func h264CodecArguments(for quality: OutputQuality) -> [String] {
+        switch quality {
+        case .original:
+            return ["-c", "copy"]
+        case .high:
+            return ["-c:v", "libx264", "-crf", "18", "-preset", "medium", "-c:a", "aac", "-b:a", "192k"]
+        case .medium:
+            return ["-c:v", "libx264", "-crf", "23", "-preset", "medium", "-c:a", "aac", "-b:a", "128k"]
+        case .low:
+            return ["-c:v", "libx264", "-crf", "28", "-preset", "fast", "-c:a", "aac", "-b:a", "96k"]
+        }
+    }
+
+    private func webmCodecArguments(for quality: OutputQuality) -> [String] {
+        switch quality {
+        case .original:
+            return ["-c", "copy"]
+        case .high:
+            return ["-c:v", "libvpx-vp9", "-crf", "20", "-b:v", "0", "-c:a", "libopus", "-b:a", "128k"]
+        case .medium:
+            return ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-c:a", "libopus", "-b:a", "96k"]
+        case .low:
+            return ["-c:v", "libvpx-vp9", "-crf", "40", "-b:v", "0", "-c:a", "libopus", "-b:a", "64k"]
         }
     }
 

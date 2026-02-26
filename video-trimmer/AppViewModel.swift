@@ -3,6 +3,7 @@
 //  video-trimmer
 //
 
+import AppKit
 import Foundation
 import Combine
 import SwiftUI
@@ -24,12 +25,16 @@ final class AppViewModel: ObservableObject {
             guard selectedVideoID != oldValue else { return }
             Task { @MainActor [weak self] in
                 self?.resetTrimRangeForCurrentSelection()
+                self?.resetOutputFileName()
             }
         }
     }
 
     @Published var trimStart: Double = 0
     @Published var trimEnd: Double = 0
+
+    @Published var outputFileName: String = ""
+    private var outputFileNameIsCustom = false
 
     @Published private(set) var ffmpegAvailable = false
     @Published private(set) var isLoadingLibrary = false
@@ -38,6 +43,7 @@ final class AppViewModel: ObservableObject {
     @Published var infoMessage: String?
     @Published var errorMessage: String?
     @Published var exportConflict: ExportConflict?
+    @Published var lastExportedURL: URL?
 
     private var defaultFolderItems: [VideoItem] = []
     private var importedItems: [VideoItem] = []
@@ -105,6 +111,13 @@ final class AppViewModel: ObservableObject {
         "FFmpeg is not installed. Install FFmpeg to export trimmed videos."
     }
 
+    var resolvedOutputExtension: String {
+        if let ext = settings.outputFormat.fileExtension {
+            return ext
+        }
+        return selectedVideo?.fileExtension.lowercased() ?? "mp4"
+    }
+
     func updateTrimStart(_ value: Double) {
         let duration = selectedDuration
         guard duration > 0 else {
@@ -129,9 +142,19 @@ final class AppViewModel: ObservableObject {
         trimEnd = max(clamped, min(duration, trimStart + 0.01))
     }
 
-    func updateOutputSuffix(_ suffix: String) {
-        settings.outputSuffix = suffix
-        settingsStore.saveOutputSuffix(suffix)
+    func updateOutputFileName(_ name: String) {
+        outputFileName = name
+        outputFileNameIsCustom = true
+    }
+
+    func updateOutputFormat(_ format: OutputFormat) {
+        settings.outputFormat = format
+        settingsStore.saveOutputFormat(format)
+    }
+
+    func updateOutputQuality(_ quality: OutputQuality) {
+        settings.outputQuality = quality
+        settingsStore.saveOutputQuality(quality)
     }
 
     func updateOverrideOriginal(_ newValue: Bool) {
@@ -210,6 +233,7 @@ final class AppViewModel: ObservableObject {
     func exportSelectedVideo() async {
         errorMessage = nil
         infoMessage = nil
+        lastExportedURL = nil
 
         guard let selectedVideo else {
             errorMessage = "Select a video first."
@@ -232,7 +256,7 @@ final class AppViewModel: ObservableObject {
             return
         }
 
-        let outputURL = defaultOutputURL(for: selectedVideo.url)
+        let outputURL = buildOutputURL(for: selectedVideo.url)
         if fileManager.fileExists(atPath: outputURL.path) {
             exportConflict = ExportConflict(
                 inputURL: selectedVideo.url,
@@ -273,6 +297,31 @@ final class AppViewModel: ObservableObject {
         exportConflict = nil
     }
 
+    func deleteVideo(_ video: VideoItem) {
+        do {
+            try fileManager.trashItem(at: video.url, resultingItemURL: nil)
+            defaultFolderItems.removeAll { $0.url == video.url }
+            importedItems.removeAll { $0.url == video.url }
+            rebuildVisibleItems()
+        } catch {
+            errorMessage = "Unable to delete: \(error.localizedDescription)"
+        }
+    }
+
+    func revealVideoInFinder(_ video: VideoItem) {
+        NSWorkspace.shared.activateFileViewerSelecting([video.url])
+    }
+
+    func revealExportInFinder() {
+        guard let url = lastExportedURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func openExportedFile() {
+        guard let url = lastExportedURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     private func setDefaultFolder(_ url: URL) {
         settingsStore.saveDefaultFolder(url)
         settings.defaultFolderURL = url
@@ -294,9 +343,11 @@ final class AppViewModel: ObservableObject {
                 inputURL: video.url,
                 start: trimStart,
                 end: trimEnd,
-                outputURL: tempOutputURL
+                outputURL: tempOutputURL,
+                quality: settings.outputQuality
             )
             try replaceOriginalFile(originalURL: video.url, temporaryURL: tempOutputURL)
+            lastExportedURL = video.url
             infoMessage = "Export complete. Original file replaced."
             await refreshDefaultFolderVideos()
         } catch {
@@ -315,8 +366,10 @@ final class AppViewModel: ObservableObject {
                 inputURL: inputURL,
                 start: start,
                 end: end,
-                outputURL: outputURL
+                outputURL: outputURL,
+                quality: settings.outputQuality
             )
+            lastExportedURL = outputURL
             infoMessage = "Export complete: \(outputURL.lastPathComponent)"
             await refreshDefaultFolderVideos()
         } catch {
@@ -335,18 +388,26 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func defaultOutputURL(for inputURL: URL) -> URL {
-        let suffix = normalizedOutputSuffix()
-        let fileExtension = inputURL.pathExtension
-        let baseName = inputURL.deletingPathExtension().lastPathComponent
-        let outputName = "\(baseName)\(suffix)"
-        let outputFileName = fileExtension.isEmpty ? outputName : "\(outputName).\(fileExtension)"
+    private func buildOutputURL(for inputURL: URL) -> URL {
+        let name = outputFileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = name.isEmpty ? defaultOutputBaseName(for: inputURL) : name
+        let ext = resolvedOutputExtension
+        let outputFileName = "\(baseName).\(ext)"
         return inputURL.deletingLastPathComponent().appendingPathComponent(outputFileName)
     }
 
-    private func normalizedOutputSuffix() -> String {
-        let trimmed = settings.outputSuffix.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? AppSettings.defaultSuffix : trimmed
+    private func defaultOutputBaseName(for inputURL: URL) -> String {
+        let videoBaseName = inputURL.deletingPathExtension().lastPathComponent
+        return "\(videoBaseName)\(AppSettings.defaultOutputNameSuffix)"
+    }
+
+    private func resetOutputFileName() {
+        outputFileNameIsCustom = false
+        if let video = selectedVideo {
+            outputFileName = defaultOutputBaseName(for: video.url)
+        } else {
+            outputFileName = ""
+        }
     }
 
     private func temporaryExportURL(forOriginal originalURL: URL) -> URL {

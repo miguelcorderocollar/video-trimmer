@@ -9,8 +9,9 @@ final class SettingsStore {
     private enum Keys {
         static let defaultFolderBookmark = "defaultFolderBookmark"
         static let defaultFolderPath = "defaultFolderPath"
-        static let outputSuffix = "outputSuffix"
         static let overrideOriginal = "overrideOriginal"
+        static let outputFormat = "outputFormat"
+        static let outputQuality = "outputQuality"
     }
 
     private let defaults: UserDefaults
@@ -22,28 +23,45 @@ final class SettingsStore {
     }
 
     func loadSettings() -> AppSettings {
-        let storedSuffix = defaults.string(forKey: Keys.outputSuffix)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let outputSuffix = (storedSuffix?.isEmpty == false) ? storedSuffix! : AppSettings.defaultSuffix
         let overrideOriginal = defaults.bool(forKey: Keys.overrideOriginal)
+
+        let outputFormat: OutputFormat
+        if let formatRaw = defaults.string(forKey: Keys.outputFormat),
+           let format = OutputFormat(rawValue: formatRaw) {
+            outputFormat = format
+        } else {
+            outputFormat = .same
+        }
+
+        let outputQuality: OutputQuality
+        if let qualityRaw = defaults.string(forKey: Keys.outputQuality),
+           let quality = OutputQuality(rawValue: qualityRaw) {
+            outputQuality = quality
+        } else {
+            outputQuality = .original
+        }
 
         let defaultFolderURL = loadDefaultFolderURL() ?? defaultMoviesFolderURL()
         defaults.set(defaultFolderURL.path, forKey: Keys.defaultFolderPath)
 
         return AppSettings(
             defaultFolderURL: defaultFolderURL,
-            outputSuffix: outputSuffix,
-            overrideOriginal: overrideOriginal
+            overrideOriginal: overrideOriginal,
+            outputFormat: outputFormat,
+            outputQuality: outputQuality
         )
-    }
-
-    func saveOutputSuffix(_ suffix: String) {
-        let sanitized = suffix.trimmingCharacters(in: .whitespacesAndNewlines)
-        defaults.set(sanitized.isEmpty ? AppSettings.defaultSuffix : sanitized, forKey: Keys.outputSuffix)
     }
 
     func saveOverrideOriginal(_ overrideOriginal: Bool) {
         defaults.set(overrideOriginal, forKey: Keys.overrideOriginal)
+    }
+
+    func saveOutputFormat(_ format: OutputFormat) {
+        defaults.set(format.rawValue, forKey: Keys.outputFormat)
+    }
+
+    func saveOutputQuality(_ quality: OutputQuality) {
+        defaults.set(quality.rawValue, forKey: Keys.outputQuality)
     }
 
     func saveDefaultFolder(_ url: URL) {

@@ -19,16 +19,16 @@ struct TrimView: View {
     let ffmpegAvailable: Bool
     let infoMessage: String?
     let errorMessage: String?
+    let lastExportedURL: URL?
     let onExport: () -> Void
+    let onRevealInFinder: () -> Void
+    let onOpenExport: () -> Void
 
     @State private var player: AVPlayer?
     @State private var isRangeScrubbing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Trim")
-                .font(.title3.weight(.semibold))
-
             if let video {
                 VideoPlayer(player: player)
                     .frame(minHeight: 280)
@@ -110,12 +110,24 @@ struct TrimView: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             } else if let infoMessage {
-                Text(infoMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(infoMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if lastExportedURL != nil {
+                        Button("Show in Finder", action: onRevealInFinder)
+                            .font(.caption)
+                            .buttonStyle(.link)
+                        Button("Open", action: onOpenExport)
+                            .font(.caption)
+                            .buttonStyle(.link)
+                    }
+                }
             }
 
             HStack {
+                KeyboardShortcutsButton()
                 Spacer()
                 Button(isExporting ? "Exporting..." : "Export", action: onExport)
                     .keyboardShortcut(.return, modifiers: [.command])
@@ -296,5 +308,50 @@ private struct TrimRangeSlider: View {
         let minimumGap = min(0.01, max(0, bounds.upperBound - bounds.lowerBound))
         let minEnd = min(bounds.upperBound, start + minimumGap)
         return max(min(value, bounds.upperBound), minEnd)
+    }
+}
+
+private struct KeyboardShortcutsButton: View {
+    @State private var isShowingPopover = false
+
+    private static let shortcuts: [(key: String, label: String)] = [
+        ("\u{2318}K", "Filter library"),
+        ("\u{2318}O", "Import videos"),
+        ("\u{21E7}\u{2318}O", "Set default folder"),
+        ("\u{2318}R", "Reload library"),
+        ("\u{2318}\u{21A9}", "Export"),
+        ("\u{232B}", "Delete selected video"),
+    ]
+
+    var body: some View {
+        Button {
+            isShowingPopover.toggle()
+        } label: {
+            Image(systemName: "keyboard")
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help("Keyboard Shortcuts")
+        .popover(isPresented: $isShowingPopover, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Keyboard Shortcuts")
+                    .font(.headline)
+                    .padding(.bottom, 10)
+
+                ForEach(Self.shortcuts, id: \.key) { shortcut in
+                    HStack(spacing: 0) {
+                        Text(shortcut.key)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(width: 64, alignment: .trailing)
+                        Text(shortcut.label)
+                            .padding(.leading, 12)
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .padding(16)
+            .frame(width: 280)
+        }
     }
 }
